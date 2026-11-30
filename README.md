@@ -1,95 +1,68 @@
 # RISC-V 5-Stage Pipelined Processor
 
-A 5-stage pipelined RISC-V (RV32I) processor designed from scratch in Verilog and carried through the complete OpenLane physical design flow on the Sky130A PDK.
+A 5-stage pipelined RISC-V (RV32I) processor designed from scratch in Verilog and taken from RTL to a sign-off-clean GDSII layout on the Sky130A PDK.
 
 ---
 
-## Pipeline Architecture
+## 1. Pipeline Architecture
 
-The processor implements the base **RV32I** instruction set architecture with a classic 5-stage decoupled execution pipeline optimized for cycle-level correctness:
+The processor implements the base **RV32I** instruction set (R, I, S, B, U and J types) with a classic 5-stage pipeline:
 
-*   **IF (Instruction Fetch):** Program Counter tracking and instruction memory streaming.
-*   **ID (Instruction Decode):** Instruction decoding and register file reading.
-*   **EX (Execute):** Arithmetic Logic Unit (ALU) processing, branch evaluation, and address computation.
-*   **MEM (Memory Access):** Synchronous data memory read/write operations.
-*   **WB (Write Back):** Register file destination commits.
+*   **IF (Instruction Fetch):** program counter and instruction memory.
+*   **ID (Instruction Decode):** instruction decoding and register-file read.
+*   **EX (Execute):** ALU, branch evaluation and address computation.
+*   **MEM (Memory Access):** data memory read/write.
+*   **WB (Write Back):** register-file write.
 
-### Pipeline Registers
-State isolation between stages is safely managed by explicit pipeline boundary modules:
-*   `IF_ID.v` | `ID_EX.v` | `EX_MEM.v` | `MEM_WB.v`
+Pipeline registers: `IF_ID.v` | `ID_EX.v` | `EX_MEM.v` | `MEM_WB.v`
 
----
-
-## Hazard Handling & Interlock Logic
-
-### Forwarding Unit (FU)
-To minimize execution penalties, a dedicated Forwarding Unit resolves **Read-After-Write (RAW) data hazards** dynamically by bypassing data directly to the execution stage before it is written back to the register file.
-*   **Paths:** `EX/MEM → EX` and `MEM/WB → EX`
-
-### Hazard Detection Unit (HDU)
-For data dependencies that cannot be resolved via bypassing alone (such as a load-use dependency), the Hazard Detection Unit safely intercepts the execution flow.
-*   **Action:** Interlocks the pipeline by stalling the PC and `IF/ID` register while inserting an execution bubble.
+### Hazard Handling
+*   **Forwarding Unit:** resolves RAW hazards by forwarding results to EX through `EX/MEM → EX` and `MEM/WB → EX`.
+*   **Hazard Detection Unit:** for load-use dependencies, stalls the PC and `IF/ID` register and inserts a bubble.
 
 ---
 
-## Manufacturing Sign-off Metrics
+## 2. Functional Verification
 
-The physical layout database successfully completed the full OpenLane implementation pipeline and achieved a comprehensive **`[SUCCESS]: Flow complete`** status.
+RTL behavioural simulation in **AMD Vivado**, using `Testbench/TB.v` and the test program in `instructions_mem.mem`. The test program covers arithmetic, taken and not-taken branches, `jal`, and shifts (`sll`, `srl`, `sra`).
 
-
-| Verification Metric | Target Threshold | Actual Result | Status |
-| :--- | :--- | :--- | :--- |
-| **Magic DRC** | 0 Violations | **0** |  PASS |
-| **LVS Check** | Netlist Match | **Clean Match** |  PASS |
-| **Electrical Rule Check (ERC)** | 0 Violations | **0** |  PASS |
-| **Target Clock Period** | User Constrained | **150.0 ns** |  PASS |
+1. Create an **RTL Project** and add all files from `Verilog files/`.
+2. Add `Testbench/TB.v` as a **simulation-only source**.
+3. Add `instructions_mem.mem` as a **memory initialization file**.
+4. Set `Top.v` as the top module and run **Behavioral Simulation**.
 
 ---
 
-## Physical Design & OpenLane Configuration
+## 3. Physical Design
 
-The layout was hardened using the **OpenLane** ASIC flow under the **sky130A** process design kit. Key engineering adjustments implemented include:
+**Flow:** Synthesis → Floorplan & PDN → Placement → CTS → Routing → Parasitic Extraction → STA → GDSII → DRC / LVS
 
-*   **Constraint Tuning:** Optimized the input/output percentage parameter (`io_pct` to `0.10`) to eliminate setup timing slacks and pass structural Electrical Rule Checks (ERC).
-*   **Floorplan Sizing:** Utilized absolute floorplan sizing (`DIE_AREA "0 0 2000 2000"`) to resolve Power Distribution Network (PDN) generation constraints and routing conflicts on the macro bounds.
-*   **Macro Optimization:** Scaled register memory configurations and adjusted vertical/horizontal pitch lengths to ensure clean grid alignment during global routing phases.
-*   **Automated Resizing:** Enabled all physical optimization resizers during placement and routing iterations to achieve an ideal area-to-performance compromise.
+The final layout was produced with **LibreLane 3.0.17** on `sky130A` / `sky130_fd_sc_hd`. Key settings ([`config.json`](LibreLane/config.json)):
+
+*   **Floorplan:** absolute sizing, 2000 × 2000 µm die, 45% placement density, 120 µm PDN pitch.
+*   **Antenna repair:** diode insertion on ports and repair after both global and detailed routing.
+*   **Timing:** 400 ns clock, repaired and checked at all 9 PVT corners.
 
 ---
 
-##  Repository Structure
+## 4. Sign-off Results
+
+| Check | Result | Status |
+| :--- | :--- | :--- |
+| **DRC** (Magic / KLayout) | 0 / 0 | PASS |
+| **LVS** (Netgen) | 0 mismatches | PASS |
+| **Antenna** (nets / pins) | 0 / 0 | PASS |
+| **Setup** (9 corners) | Worst slack +74.0 ns (slow corner) | PASS |
+| **Hold** (9 corners) | Worst slack +0.085 ns (fast corner) | PASS |
+
+Full metrics: [`metrics.csv`](LibreLane/metrics.csv) · Summary: [`SIGNOFF_SUMMARY.txt`](LibreLane/SIGNOFF_SUMMARY.txt) · Layout: [`Top.gds.gz`](LibreLane/Top.gds.gz) · [Layout images](LibreLane/Layout%20images)
+---
+
+## Repository Structure
 
 ```text
-├── Verilog files/            # Core RTL Implementation
-│   ├── EX stage/             # ALU and execution logic
-│   ├── ID stage/             # Decode and register file logic
-│   ├── IF stage/             # Instruction Fetch logic
-│   ├── MEM stage/            # Memory interface subsystems
-│   ├── EX_MEM.v              # Pipeline register (Execute to Memory)
-│   ├── ID_EX.v               # Pipeline register (Decode to Execute)
-│   ├── IF_ID.v               # Pipeline register (Fetch to Decode)
-│   ├── MEM_WB.v              # Pipeline register (Memory to Write-Back)
-│   └── Top.v                 # Top-level structural design wrapper
-├── OpenLane/                 # Physical Design & Layout Sign-off
-│   ├── Layout Images/        # Floorplan, Placement, and Routing captures
-│   ├── Top.gds               # Final signed-off manufacturing GDSII layout
-│   ├── Top.sdc               # Synopsys Design Constraints timing file
-│   ├── config.tcl            # Fine-tuned OpenLane deployment config
-│   ├── manufacturability.rpt # Official sign-off DRC/LVS summary log
-│   └── metrics.csv           # Final chip area, power, and cell utilization stats
-└── Testbench/                # Verification Environment
-    ├── TB.v                  # Cycle-accurate testbench wrapper
-    └── instructions_mem.mem  # Instruction memory hex initialization file
+├── Verilog files/     # RTL (IF, ID, EX, MEM stages, pipeline registers, Top.v)
+├── Testbench/         # TB.v and instructions_mem.mem
+├── LibreLane/         # Final run: config, metrics, sign-off summary, GDS, layout images
+└── OpenLane/          # Earlier OpenLane v1 run 
 ```
-
----
-
-## Verification & Simulation Guide
-
-### RTL Behavioral Simulation (AMD Vivado)
-1. Initialize a new **RTL Project** inside the Vivado IDE.
-2. Add all synthesizable source files located in the `Verilog files/` directory.
-3. Import `Testbench/TB.v` as your dedicated **Simulation-Only Source**.
-4. Link `instructions_mem.mem` directly to the project as a **Memory Initialization File**.
-5. Set `Top.v` as your **Top Module**.
-6. Execute **Run Behavioral Simulation** to observe cycle-accurate pipeline waveforms.
